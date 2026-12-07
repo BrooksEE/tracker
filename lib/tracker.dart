@@ -1034,16 +1034,26 @@ class RaceData {
   // each other's unzip (PathNotFoundException, raceData left null).
   static Future<void> _syncing = Future.value();
 
+  // Pauses between download attempts, about a minute in all. Without them
+  // all the attempts failed within a second of each other while offline.
+  static const List<int> _retryDelaysSeconds = [1, 2, 4, 8, 15, 15, 15];
+
+  /// Downloads and unzips the race data, then calls [success]. If the
+  /// download still fails after the retries, calls [failure] instead and
+  /// leaves [raceData] null.
   Future<void> sync({
     Function? success = null,
+    Function? failure = null,
   }) {
-    final next = _syncing.then((_) => _sync(success: success));
+    final next =
+        _syncing.then((_) => _sync(success: success, failure: failure));
     _syncing = next.catchError((_) {});
     return next;
   }
 
   Future<void> _sync({
     Function? success = null,
+    Function? failure = null,
   }) async {
     Directory appDocDir = await getApplicationDocumentsDirectory();
     String? url = race.url_app_data;
@@ -1056,16 +1066,25 @@ class RaceData {
       fname = fname.replaceAll(" ", "");
       File file = File(pth.join(appDocDir.path, fname));
 
-      int retry = 10;
+      int attempt = 0;
       while (!await file.exists() || !await shaCheck(file)) {
+        if (attempt > 0) {
+          if (attempt > _retryDelaysSeconds.length) {
+            print("fileDownload url=${url} gave up after ${attempt} attempts");
+            raceData = null;
+            if (failure != null) {
+              failure();
+            }
+            return;
+          }
+          await Future.delayed(
+              Duration(seconds: _retryDelaysSeconds[attempt - 1]));
+        }
+        attempt++;
         try {
           await RPC().fileDownload(url, fname);
         } catch (e) {
-          print("fileDownload url=${url} retry=${retry} error=${e}");
-        }
-        retry--;
-        if (retry < 0) {
-          return;
+          print("fileDownload url=${url} attempt=${attempt} error=${e}");
         }
       }
       final destinationDir = Directory(pth.join(appDocDir.path, "race_data"));
