@@ -1029,7 +1029,20 @@ class RaceData {
     return null;
   }
 
+  // One sync at a time across the app: PreEvent and RaceTracker can both
+  // sync, and they share one race_data folder, so overlapping syncs deleted
+  // each other's unzip (PathNotFoundException, raceData left null).
+  static Future<void> _syncing = Future.value();
+
   Future<void> sync({
+    Function? success = null,
+  }) {
+    final next = _syncing.then((_) => _sync(success: success));
+    _syncing = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _sync({
     Function? success = null,
   }) async {
     Directory appDocDir = await getApplicationDocumentsDirectory();
@@ -1056,8 +1069,10 @@ class RaceData {
         }
       }
       final destinationDir = Directory(pth.join(appDocDir.path, "race_data"));
-      if (await destinationDir.exists()) {
+      try {
         await destinationDir.delete(recursive: true);
+      } on PathNotFoundException {
+        // Nothing to delete.
       }
       int t0 = DateTime.now().millisecondsSinceEpoch;
       try {
