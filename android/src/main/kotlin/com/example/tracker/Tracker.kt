@@ -1,5 +1,6 @@
 package com.example.tracker
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.app.PendingIntent
 import android.app.Service
 import android.os.Looper
@@ -113,6 +114,30 @@ public class Tracker : Service() {
 
     override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
         Log.i("BLE", "onStartCommand")
+        intent.getStringExtra("title")?.let { ProgressSession.plainTitle = it }
+        intent.getStringExtra("text")?.let { ProgressSession.plainText = it }
+        ProgressNotification.ensureChannel(this)
+
+        // startForeground first: Android allows only a few seconds after
+        // startForegroundService, and the main thread may already be slow.
+        // The race-progress bar if a session is already showing it (the plugin
+        // may have posted it before this ran), otherwise the plain notification.
+        try {
+            startForeground(
+                ProgressNotification.ONGOING_ID,
+                ProgressNotification.buildOngoing(this),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            )
+        } catch (e: Exception) {
+            // Location permission missing, or a while-in-use location service
+            // started from the background: Android refuses with a
+            // SecurityException. Stop instead of crashing the app.
+            Log.w("LOC", "Could not start location tracking", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        ProgressSession.serviceRunning = true
+
         data = intent.getParcelableExtra("messenger")
         Toast.makeText(this, "Location Tracking Starting", Toast.LENGTH_SHORT).show()
 
@@ -125,15 +150,6 @@ public class Tracker : Service() {
             }
             startActivity(batteryIntent)
         }
-
-        intent.getStringExtra("title")?.let { ProgressSession.plainTitle = it }
-        intent.getStringExtra("text")?.let { ProgressSession.plainText = it }
-        ProgressSession.serviceRunning = true
-        ProgressNotification.ensureChannel(this)
-
-        // The race-progress bar if a session is already showing it (the plugin
-        // may have posted it before this ran), otherwise the plain notification.
-        startForeground(ProgressNotification.ONGOING_ID, ProgressNotification.buildOngoing(this))
 
         return START_NOT_STICKY
     }

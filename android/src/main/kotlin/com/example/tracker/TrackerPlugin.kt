@@ -85,8 +85,15 @@ class TrackerPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
       if (permission == PackageManager.PERMISSION_DENIED) {
         result.error("PERMISSION_DENIED", "Location Permissions Have Not Been Granted", null);
       } else if(permission == PackageManager.PERMISSION_GRANTED) { // Request location updates and when an update is
-        start(call.argument("title"), call.argument("text"))
-        result.success(true)
+        try {
+          start(call.argument("title"), call.argument("text"))
+          result.success(true)
+        } catch (e: Exception) {
+          // Android 12+ refuses to start a foreground service while the app
+          // is in the background (ForegroundServiceStartNotAllowedException).
+          Log.w("LOC", "Could not start location service", e)
+          result.error("START_FAILED", e.message, null)
+        }
       }
     } else if (call.method == "stop") {
       stop();
