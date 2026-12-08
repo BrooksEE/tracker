@@ -497,17 +497,46 @@ class Tracker {
 
       PermissionStatus status = await Permission.locationWhenInUse.request();
       if (status.isGranted) {
-        await startLocServices(
-            title: appTitle,
-            text: "Tracking your race",
-            cb: (Location loc) {
-              print("${loc}");
-              addPoint(loc);
-            });
+        await _startNative();
       } else {
         throw Exception("PERMISSION_DENIED");
       }
     }
+  }
+
+  // Android 12+ refuses to start the location service while the app is in
+  // the background (the runner locked the phone or switched apps before the
+  // race screen finished loading). Instead of failing for good, wait until
+  // the app is back in front, then start it.
+  AppLifecycleListener? _startRetry;
+
+  Future<bool> _startNative() async {
+    try {
+      await startLocServices(
+          title: appTitle,
+          text: "Tracking your race",
+          cb: (Location loc) {
+            print("${loc}");
+            addPoint(loc);
+          });
+    } on PlatformException catch (e) {
+      print("TRACKER: location service did not start (${e.code}: ${e.message}); will retry when the app is back in front");
+      _startRetry ??= AppLifecycleListener(onResume: _retryStart);
+      return false;
+    }
+    _cancelStartRetry();
+    return true;
+  }
+
+  Future<void> _retryStart() async {
+    if (_startRetry == null) return;
+    print("TRACKER: app back in front, retrying the location service");
+    await _startNative();
+  }
+
+  void _cancelStartRetry() {
+    _startRetry?.dispose();
+    _startRetry = null;
   }
 /*
   Future<void> _setLoc(bg.Location loc) async {
@@ -580,6 +609,7 @@ class Tracker {
     subscriptionAccel?.cancel();
     subscriptionGyro?.cancel();
     _recording = false;
+    _cancelStartRetry();
     if (sim) {
       simulator?.stop();
     } else {
